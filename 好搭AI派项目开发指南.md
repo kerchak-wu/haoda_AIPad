@@ -134,7 +134,7 @@
 
 ---
 
-## 3. 十三条红线（违反即返工）
+## 3. 十四条红线（违反即返工）
 
 > **唯一信源**：红线以 `project_memory.md`（14 条硬约束 + 18 条工程约定）与 `haoda-aipai-dev_SKILL.md`（15 条红线）为准；本章为**施工速查摘录**，三者若不一致，以 `project_memory.md` / SKILL 为准。
 
@@ -158,6 +158,7 @@
     - 彻底清库只用 `清空人脸数据库.py` / `清空物体数据库.py`，执行完**必须重启 Python 进程**。
 12. **无板载按键**（已确认）：`GPIO_BUTTON = 0` / `GPIO_IO_00` 相关读取代码**一律删除**；不要设计"按板载按键触发"的交互，改用屏幕按钮、语音、传感器或 ESP32 外接按键模块。
 13. **新建/生成的 `.md` 一律 UTF-8 no BOM**（2026-09-12 已全量校验：资料夹现有 `.md` **全部合规**）；**窗口默认 1920×1080、最大 1920×1280、窗口模式**。
+14. **凭据不进本地/仓库（2026-11-04 用户确定）**：用户名/密码等平台凭据（如 `VOICE_USERNAME` / `VOICE_PASSWORD`、SSH 密码）**禁止写入本地同步文件夹及 GitHub 仓库的任何文档/代码**；**仅允许写在好搭AI派设备本地保存的程序副本中**。需入库/入文档的副本一律留空（如 `VOICE_USERNAME = ''`）并注释提示凭据只保存在设备副本中；交付前须全仓检索确认无明文凭据。
 
 ---
 
@@ -341,7 +342,7 @@ vs._init_detectors()
 # vs.detection_config.color_recognition_regions.append((300, 200, 400, 400))  # x+w=700>640 ✗
 
 # Step 6  启动后台检测
-vs.threaded_system.start_background_detection(show_preview=True)
+vs.threaded_system.start_background_detection(show_preview=False)   # False=不弹 SDK 自带预览窗（True 会弹 OpenCV 预览窗、需按 q 退出）；正式 pygame 项目一律 False 画面自绘，无 UI 调试脚本才用 True
 
 # Step 7  主循环里每次读结果前必须刷新
 while True:
@@ -428,7 +429,7 @@ ts.remove_callback(...)         # 移除
 13. **`cv2.findContours` 在 5.0 返回 2 值**（contours, hierarchy）。
 14. 人脸学习支持 `learn_new_face(frame=None)`（返回 **dict**，含 `success`/`face_id`/`message`）；物体学习支持 `add_object_recognition_class(frame=None, class_name=None)` / `add_object_recognition_sample(frame=None, class_name=None)`——**参数名是 `class_name`，不是 `name`**。
 15. **回调实测频率 ≈8 次/秒**（实测 6 秒 46 次；文档别处的 ~15 / ~10 次/秒作废，以 8 为准）；detection dict 共 **14 个 key**（**13 个算法字段 + `timestamp`**，不是"14 个算法字段"）。
-16. **`show_preview` 取值**：文档里 `True`/`False` 两种都出现过，未明确语义——传 `False` 时画面由你自己 pygame 绘制（推荐），传 `True` 时会额外弹预览窗口。以实测为准，先按 `False` 写。
+16. **`show_preview` 取值（已定案，2026-10-23 按 A1+A2 收口）**：**按项目需求决定，默认 `False`**。`False` 不弹任何窗口，画面由程序自己取帧用 pygame 绘制；`True` 会弹 SDK 自带 OpenCV 预览窗口（需在该窗口按 q 退出），仅当需求明确要求独立预览/调试画面、或程序无自绘 UI 时使用（A2 依据：人脸识别灯效 / 物体学习 / 物体识别播报 / 人数实时统计 / 姿态检测（自带算法）/ 人脸表情识别器（自带算法）6 个正式项目全部传 `False`；API 分析报告 §716 同口径）。对检测结果、回调频率无影响，仅影响是否弹预览窗
 17. **清空数据库的三种写法并存**：`vs.cleanup()`（范例）/ `vs.threaded_system.stop_background_detection()` + `vs.close_camera()`（SKILL 模板）——两者都能释放资源，新代码用后者并保证可重复调用。
 
 ---
@@ -462,7 +463,7 @@ if not board.start():
 ### 7.3 voice_api（语音 AI）
 
 - 两个 LLM 后端：`llm_chat(text)`、`llm_chat_znbw_2025(text)` → **优先后者**（更新）。
-- **token 无自动刷新**：HTTP 401 时重新 `VoiceAPI.get_token(user, password)`，不存在 `refresh_token`。
+- **token 无自动刷新**：HTTP 401 时重新 `VoiceAPI.get_token(user, password)`，不存在 `refresh_token`。账号密码只写在**设备上的程序副本**头部常量；仓库/本地副本一律留空（见第 3 章红线 14）。
 - 其他：TTS 合成、语音识别（`voice_recognition()`）、翻译。
 - 常量：`API_BASE_URL=ApiZNBW.php`、`API_VOICE_URL=ApiXXKJ.php`、`TOKEN_FILE_PATH=/tmp/.system_cache/config.json`。
 - 未登录时 LLM 方法返回 `None`（不是抛异常），要判空。
