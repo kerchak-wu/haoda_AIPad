@@ -1,8 +1,0 @@
-Traceback (most recent call last):
-  File "<string>", line 1, in <module>
-    import os,io,re;t=io.open('README.md',encoding='utf-8').read();print('BOM',io.open('README.md','rb').read()[:3]==b'\xef\xbb\xbf');print('size',os.path.getsize('README.md'));refs=sorted(set(re.findall(r'](([^)]+))',t)));print('links',len(refs));print('missing',[r for r in refs if not os.path.exists(r)])
-                                                                                                                                                                                                                                                                                                ~~~~~~~~~~~~~~^^^
-TypeError: _path_exists: path should be string, bytes, os.PathLike or integer, not tuple
-BOM False
-size 15902
-links 72
