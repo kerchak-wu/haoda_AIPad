@@ -330,6 +330,9 @@ class PoseDetector:
                 frame = self.vision_system.capture_frame()
                 if (frame is not None and hasattr(frame, 'shape')
                         and len(frame.shape) == 3 and frame.size > 0):
+                    # 镜像显示（V3 全托管模式：SDK 内部用原始帧检测，此处翻转仅用于镜像显示，
+                    # 姿态框/关键点坐标绘制到镜像帧时已在 draw_pose_overlay 中做水平镜像换算）
+                    frame = cv2.flip(frame, 1)
                     # 首次拿到有效帧时，检测实际分辨率并与请求值对比
                     with self._actual_res_lock:
                         if self._actual_cam_w is None:
@@ -355,7 +358,7 @@ class PoseDetector:
             time.sleep(0.05)  # ≈20fps 采集
 
     def get_current_frame(self):
-        """获取当前摄像头帧的副本（线程安全）"""
+        """获取当前摄像头帧的副本（线程安全；已水平镜像，仅用于显示/叠加绘制）"""
         with self._frame_lock:
             return self._raw_frame.copy() if self._raw_frame is not None else None
 
@@ -696,6 +699,11 @@ def make_gradient_bg(width, height, top, bottom):
 def draw_pose_overlay(frame, results, cam_src_w, cam_src_h, disp_w, disp_h):
     """在 BGR 帧上叠加姿态关键点、骨架连线和检测框
 
+    注意：传入的 frame 已经过水平镜像（镜像显示），而 SDK 检测结果的
+    坐标基于原始方向帧，因此绘制前必须做水平镜像换算：
+      - 矩形框：x' = cam_src_w - x - w（y/w/h 不变）
+      - 关键点：x' = cam_src_w - x（y 不变）
+
     由于视觉系统返回的关键点坐标基准未知（可能是相对 0-1 或绝对像素），
     这里做兼容处理：如果坐标范围在 0-1 之间则按比例缩放，否则按绝对
     像素映射到显示尺寸。
@@ -728,6 +736,9 @@ def draw_pose_overlay(frame, results, cam_src_w, cam_src_h, disp_w, disp_h):
                         y = int(y * cam_src_h)
                         w = int(w * cam_src_w)
                         h = int(h * cam_src_h)
+                    # 水平镜像换算：帧已镜像显示而 SDK 坐标基于原始帧，
+                    # 框左上角 x' = cam_src_w - x - w（y 不变），换算后再绘制
+                    x = cam_src_w - x - w
                     x1, y1 = max(0, int(x)), max(0, int(y))
                     x2, y2 = min(cam_src_w, int(x + w)), min(cam_src_h, int(y + h))
                     cv2.rectangle(overlay, (x1, y1), (x2, y2), box_bgr, 3)
@@ -761,6 +772,8 @@ def draw_pose_overlay(frame, results, cam_src_w, cam_src_h, disp_w, disp_h):
                         if 0 <= kx <= 1.5 and 0 <= ky <= 1.5:
                             kx = kx * cam_src_w
                             ky = ky * cam_src_h
+                        # 水平镜像换算：点 x' = cam_src_w - x（y 不变）
+                        kx = cam_src_w - kx
                         pts.append((int(kx), int(ky)))
                     else:
                         pts.append(None)

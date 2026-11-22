@@ -16,6 +16,10 @@ Desktop.ini
 
 # 编辑器
 .idea/
+<<<<<<< HEAD
+=======
+.ipynb_checkpoints/
+>>>>>>> e3eca1a2a2b6328d8a1b3b0b033261cf35f289d4
 
 # 技能文件
 .trae

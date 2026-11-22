@@ -507,6 +507,9 @@ class PoseApp:
             try:
                 ok, frame = self.cap.read()
                 if ok and frame is not None:
+                    # 镜像翻转（水平）：在采集源头统一翻转，
+                    # 识别、关键点绘制与屏幕显示共用同一镜像帧，骨架不会错位
+                    frame = cv2.flip(frame, 1)
                     with self.frame_lock:
                         self.raw_frame = frame
                     fail = 0

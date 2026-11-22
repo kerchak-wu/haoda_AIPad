@@ -5,7 +5,7 @@
 功能说明：
   1. USB外接摄像头实时识别手势
   2. 根据不同手势，IO1 RGB灯带(4灯珠)显示不同灯效
-  3. 1920x1080界面显示摄像头画面、手势识别结果和灯效名称
+  3. 1920x1080界面显示摄像头画面（镜像显示，如同照镜子）、手势识别结果和灯效名称
   4. 界面提供退出程序按钮
 
 硬件接线：
@@ -573,6 +573,9 @@ class GestureApp:
             try:
                 ok, frame = self.cap.read()
                 if ok and frame is not None:
+                    # 镜像翻转（水平）：在采集源头统一翻转，
+                    # 识别、关键点绘制与屏幕显示共用同一镜像帧，骨架不会错位
+                    frame = cv2.flip(frame, 1)
                     # 总是覆盖旧帧，丢弃积压帧
                     with self.frame_lock:
                         self.raw_frame = frame
