@@ -527,6 +527,10 @@ class ExpressionApp:
             try:
                 ok, frame = self.cap.read()
                 if ok and frame is not None:
+                    # 镜像翻转（水平）：在采集源头统一翻转，
+                    # 屏幕显示与送百度云端识别的帧共用同一镜像帧，
+                    # 送云端识别的画面与屏幕显示一致，表情结果与画面天然对齐
+                    frame = cv2.flip(frame, 1)
                     with self.frame_lock:
                         self.raw_frame = frame
                     fail = 0

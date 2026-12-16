@@ -827,6 +827,13 @@ class ObjectLearnApp:
             try:
                 ok, frame = self.cap.read()
                 if ok and frame is not None:
+<<<<<<< HEAD
+                    # 镜像翻转（水平）：在采集源头统一翻转，
+                    # 屏幕显示与物体学习（显式传给 SDK 的帧）共用同一镜像帧，
+                    # 所见即所得，学习的物体方向与显示一致
+                    frame = cv2.flip(frame, 1)
+=======
+>>>>>>> e078ed20c87f91a9fbaab271561b5ba3e01e1e64
                     with self.frame_lock:
                         self.raw_frame = frame
                     fail = 0

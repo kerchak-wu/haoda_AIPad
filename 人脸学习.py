@@ -775,6 +775,10 @@ class FaceLearnApp:
             try:
                 ok, frame = self.cap.read()
                 if ok and frame is not None:
+                    # 镜像翻转（水平）：在采集源头统一翻转，
+                    # 屏幕显示与人脸学习（learn_new_face 的传入帧）共用同一镜像帧，
+                    # 所见即所得，学习的人脸方向与显示一致
+                    frame = cv2.flip(frame, 1)
                     with self.frame_lock:
                         self.raw_frame = frame
                     fail = 0

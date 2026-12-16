@@ -635,6 +635,9 @@ class FaceRecognizeApp:
             try:
                 frame = self.vision_system.capture_frame()
                 if frame is not None and hasattr(frame, 'shape') and len(frame.shape) == 3:
+                    # 镜像显示（V3 全托管模式：SDK 内部用原始帧检测，此处翻转仅用于镜像显示；
+                    # 识别结果只取 face_id/置信度文本，不在画面上绘制 SDK 结果坐标，无需坐标换算）
+                    frame = cv2.flip(frame, 1)
                     with self.frame_lock:
                         self.raw_frame = frame
                     self.capture_fail = 0
