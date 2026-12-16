@@ -57,6 +57,7 @@ MIN_TEMPLATE_KEYPOINTS = 20  # 学习时模板最少关键点数，低于此值�
 CAM_W, CAM_H = 1280, 720   # 摄像头采集分辨率
 PREVIEW_MS = 1800          # 摄像头模式识别结果叠加显示时长
 
+<<<<<<< HEAD
 # ---- 前置占比检测（2026-12-16 新增，纯程序策略）----
 ENABLE_COVERAGE_GATE = True    # 总开关；实机异常时置 False 一键回退到旧流程
 COVERAGE_MIN_RATIO = 0.35      # 图案外接矩形占画面面积下限，低于此值判"占比不足"
@@ -72,6 +73,8 @@ H_SCALE_MIN = 0.20             # 单应矩阵尺度合理下限
 H_SCALE_MAX = 5.00             # 单应矩阵尺度合理上限
 H_PERSPECTIVE_MAX = 0.005      # 单应矩阵透视项绝对值上限（平面卡应接近 0）
 
+=======
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
 
 # ---------------- 日志 ----------------
 class Logger(object):
@@ -144,6 +147,7 @@ def gray_of(image):
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
+<<<<<<< HEAD
 def estimate_card_coverage(image):
     """
     前置占比检测（纯程序策略，不调用 SIFT）：粗略估算"显著纹理区域"在画面中的占比。
@@ -209,6 +213,8 @@ def homography_is_sane(H):
         return False, 'H 校验异常: %s' % e
 
 
+=======
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
 def expected_name_from(filename):
     """局部图文件名约定：以 '_' 分割取第一段作为期望类别名。"""
     stem = os.path.splitext(os.path.basename(filename))[0]
@@ -231,7 +237,10 @@ class LocalImageMatcher(object):
         self.sift = create_sift()
         self.bf = cv2.BFMatcher(cv2.NORM_L2)
         self.templates = {}   # name -> (keypoints, descriptors)
+<<<<<<< HEAD
         self.last_diagnostics = {}   # 最近一次 match 的判据明细，供外部/日志查看
+=======
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
         self.load()
 
     def load(self):
@@ -293,6 +302,7 @@ class LocalImageMatcher(object):
         识别一张局部图。
         返回 (best_name 或 None, results 列表)。
         results 每项: {name, good, inliers, H}，按 inliers 降序。
+<<<<<<< HEAD
 
         2026-12-16 完善（均带总开关，可一键回退）：
           1) 前置占比检测：图案占画面明显不足时直接判未匹配，不进 SIFT；
@@ -327,6 +337,15 @@ class LocalImageMatcher(object):
         kp, des = self.sift.detectAndCompute(gray, None)
         if des is None or not self.templates:
             diag['reject_reason'] = '无特征或无模板'
+=======
+        （2026-12-16 二轮盲测曾试多尺度 2.0x 放大，误匹配增多，已否决回退）
+        """
+        gray = gray_of(image)
+        if gray is None:
+            return None, []
+        kp, des = self.sift.detectAndCompute(gray, None)
+        if des is None or not self.templates:
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
             return None, []
 
         results = []
@@ -345,6 +364,7 @@ class LocalImageMatcher(object):
 
         results.sort(key=lambda x: (x['inliers'], x['good']), reverse=True)
         if not results:
+<<<<<<< HEAD
             diag['reject_reason'] = '无匹配结果'
             return None, []
         best = results[0]
@@ -391,6 +411,16 @@ class LocalImageMatcher(object):
                    ('%.3f' % diag['inlier_ratio']
                     if diag['inlier_ratio'] is not None else 'NA'),
                    diag['gap'] if diag['gap'] is not None else 'NA'))
+=======
+            return None, []
+        best = results[0]
+        if best['inliers'] < MIN_INLIERS:
+            LOG.log('未匹配: 最高内点数 %d < 下限 %d'
+                    % (best['inliers'], MIN_INLIERS))
+            return None, results
+        LOG.log('匹配成功: %s（内点 %d，优质匹配 %d）'
+                % (best['name'], best['inliers'], best['good']))
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
         return best['name'], results
 
 
@@ -418,6 +448,7 @@ def cmd_match(args):
     if len(results) >= 2:
         print('第一名与第二名内点分差: %d'
               % (results[0]['inliers'] - results[1]['inliers']))
+<<<<<<< HEAD
     d = MATCHER.last_diagnostics
     if d:
         print('判据明细: 占比=%s(%s) 单应=%s 内点率=%s 分差=%s 拒绝=%s'
@@ -429,6 +460,8 @@ def cmd_match(args):
                   if d['inlier_ratio'] is not None else 'NA'),
                  d['gap'] if d['gap'] is not None else 'NA',
                  d['reject_reason'] or '无'))
+=======
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
     return 0
 
 
@@ -469,6 +502,7 @@ def cmd_batch(args):
             unmatched += 1
         gap = (results[0]['inliers'] - results[1]['inliers']) if len(results) >= 2 else 0
         gap_sum += gap
+<<<<<<< HEAD
         d = MATCHER.last_diagnostics
         LOG.log('评估 %-24s 期望=%s 预测=%s %s 内点=%d 分差=%d '
                 '占比=%s 内点率=%s 几何=%s 拒绝=%s'
@@ -482,6 +516,12 @@ def cmd_batch(args):
                    ('OK' if d.get('h_ok') else d.get('h_msg'))
                    if d.get('h_ok') is not None else 'NA',
                    d.get('reject_reason') or '无'))
+=======
+        LOG.log('评估 %-24s 期望=%s 预测=%s %s 内点=%d 分差=%d'
+                % (os.path.basename(path), expect, name if name else '未匹配',
+                   'OK' if hit else 'ERR',
+                   results[0]['inliers'] if results else 0, gap))
+>>>>>>> b5bfe084329b3369e15a30fd377728e69c153d77
 
     rate = (100.0 * correct / total) if total else 0.0
     avg_gap = (gap_sum / total) if total else 0.0
