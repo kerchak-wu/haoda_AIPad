@@ -27,6 +27,13 @@
 - 巡线：`Line_Sensor` 模块，I²C 固定地址 82，`readline_all(li)` / `readline(li)` / `linecalibrate()`；外接 4 线 4 探头。
 - WS2812：本题不用，备查 `ws2812Init(pin, 10)` / `ws2812Write(pin, idx, r, g, b)`（5 参数，早先 6 参数写法有 bug）。
 
+### OpenCV 5（cv2 5.0.0，2026-12-16 局部图匹配验证实测）
+- SIFT：`cv2.SIFT_create(nfeatures=N)` 主命名空间可用（回退 `cv2.xfeatures2d.SIFT_create`）；匹配 `cv2.BFMatcher(cv2.NORM_L2)` + `knnMatch(k=2)`；几何验证 `cv2.findHomography(src, dst, cv2.RANSAC, 5.0)`。
+- **`cv2.KeyPoint` 在 5.0 不可 pickle**（4.x 可以）：模板落盘须拆 `(x, y, size, angle, response, octave, class_id)` 元组，加载用 `cv2.KeyPoint(...)` 重建，否则 `TypeError: cannot pickle 'cv2.KeyPoint' object`。
+- **720p 裸 YUY2 流超出 USB2 带宽**，连续取帧会停摆（画面卡死）：预览/连续流必须先 `cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))`；实际采集维持 640×480（720p 档协商不上）。
+- **Lowe 比值不得放宽到 ≥0.80**：无卡背景阴性测试实测 0.80 误配大熊猫（10 内点）、0.85 误配东北虎（16 内点）——比赛镜头扫到非卡片区域会乱报，定案 0.75。
+- SIFT 对"同源裁切"局部图匹配可靠（三轮 110 帧实测 93.3%~100%）；对平滑纹理卡（熊猫脸部）单帧内点余量薄，程序层用多帧多数表决兜底。
+
 ### voice_api（联网）
 - LLM：`llm_chat(text)`；401 时重新 `get_token(user, password)`；未登录返回 `None`（不抛异常），要判空。
 - 英→中翻译：`llm_chat('把下面这句英文翻译成中文，只输出中文译文，不要解释和引号：' + text)`（实测正确）。
@@ -39,8 +46,9 @@
 | 资产 | 路径 | 复用点 |
 |---|---|---|
 | 人脸学习 | `人脸学习.py` / 说明文档 | `learn_new_face` 外部传帧 + face_id→姓名映射 + 中文拼音面板（需改 english_only=False 以录中文姓名职业）+ 自动清空库顺序 |
-| 物体学习 | `物体学习.py` / 说明文档 | 完整图卡学习（验证 A 路线 A1）；外部传帧模式 |
-| 卡片局部识别 | `卡片局部识别.py` | 11×11 彩色图案四角检测 + 透视校正 400×400 + 中文命名 + cards.json（验证 A 路线 A2 的起点；识别/匹配未实现） |
+| 物体学习 | `物体学习.py` / 说明文档 | 完整图卡学习（验证 A 路线 A1，实测未采用）；外部传帧模式 |
+| 局部图匹配 | `局部图匹配验证/局部图匹配验证.py` | **任务 3 定案算法**：`LocalImageMatcher`（`learn/match/clear/names`，可直接 import 复用）；模板库 `template_database/templates.pkl`；`snap` 子命令拍帧；`预览采集.py` 设备屏实时预览 + SSH 写 `/tmp/snap_cmd` 原子触发拍照；设备已部署 `~/local_match_verify/`（含 3 类模板与三轮 110 帧实测样本） |
+| 卡片局部识别 | `卡片局部识别.py` | 11×11 彩色图案四角检测 + 透视校正 400×400 + 中文命名 + cards.json（路线 A2 最终改用独立程序 `局部图匹配验证/` 实现，实测无需透视校正；本程序仅备查） |
 | 文字识别播报器 | `文字识别播报器.py` / 说明文档 | OCR 正确初始化顺序、纯 cv2 + V4L2 取帧、后台线程取帧与失败降频 |
 | 巡线调度框架 | `智能博物常规挑战实现框架.md` | 路口判定、双状态机、speed_map、route_config、car_tune、异常停车、公共库初始化清单（**注意其 TTS 部分本题不用**） |
 | 演示窗口 | 同上框架第 179 行 | 独立大字显示窗（去掉播报部分） |

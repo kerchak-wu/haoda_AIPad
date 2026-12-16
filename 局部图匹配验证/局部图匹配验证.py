@@ -17,6 +17,7 @@
   python3 局部图匹配验证.py learn <名称> <完整图路径>
   python3 局部图匹配验证.py match <局部图路径>
   python3 局部图匹配验证.py batch <完整图目录> <局部图目录>
+  python3 局部图匹配验证.py snap <完整图|局部图> <名称>
   python3 局部图匹配验证.py camera
   python3 局部图匹配验证.py list
   python3 局部图匹配验证.py clear
@@ -48,7 +49,7 @@ DB_PATH = os.path.join(BASE_DIR, 'template_database', 'templates.pkl')
 LOG_DIR = os.path.join(BASE_DIR, 'logs')
 
 N_FEATURES = 2000          # SIFT 最大特征点数
-LOWE_RATIO = 0.75          # Lowe 比值筛选阈值（越小越严格）
+LOWE_RATIO = 0.75          # Lowe 比值筛选阈值（越小越严格；0.75 为一轮定案值，二轮盲测阴性测试对比用）
 MIN_GOOD_MATCHES = 8       # 进入 RANSAC 的最少优质匹配数
 RANSAC_THRESH = 5.0        # RANSAC 重投影误差阈值（像素）
 MIN_INLIERS = 10           # 判定匹配成功的最少内点数
@@ -160,7 +161,14 @@ class LocalImageMatcher(object):
             with open(DB_PATH, 'rb') as f:
                 data = pickle.load(f)
             if isinstance(data, dict):
-                self.templates = data
+                self.templates = {}
+                for name, (kpl, des) in data.items():
+                    if kpl and isinstance(kpl[0], tuple):
+                        kp = [cv2.KeyPoint(x, y, s, a, r, o, c)
+                              for (x, y, s, a, r, o, c) in kpl]
+                    else:   # 旧格式（OpenCV 4 时代直接 pickle 的 KeyPoint）
+                        kp = kpl
+                    self.templates[name] = (kp, des)
             LOG.log('已加载模板库: %d 个类别' % len(self.templates))
         except Exception as e:
             LOG.log('模板库加载失败（按空库处理）: %s' % e)
@@ -168,9 +176,14 @@ class LocalImageMatcher(object):
 
     def save(self):
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+        # OpenCV 5 的 KeyPoint 不可 pickle，落盘前拆成元组
+        data = {}
+        for name, (kp, des) in self.templates.items():
+            data[name] = ([(k.pt[0], k.pt[1], k.size, k.angle,
+                            k.response, k.octave, k.class_id) for k in kp], des)
         with open(DB_PATH, 'wb') as f:
-            pickle.dump(self.templates, f, protocol=4)
-        LOG.log('模板库已保存: %d 个类别' % len(self.templates))
+            pickle.dump(data, f, protocol=4)
+        LOG.log('模板库已保存: %d 个类别' % len(data))
 
     def clear(self):
         self.templates = {}
@@ -199,6 +212,7 @@ class LocalImageMatcher(object):
         识别一张局部图。
         返回 (best_name 或 None, results 列表)。
         results 每项: {name, good, inliers, H}，按 inliers 降序。
+        （2026-12-16 二轮盲测曾试多尺度 2.0x 放大，误匹配增多，已否决回退）
         """
         gray = gray_of(image)
         if gray is None:
@@ -375,6 +389,46 @@ def cmd_camera(args):
     return 0
 
 
+def cmd_snap(args):
+    """拍一帧并保存到 测试图片/：
+    完整图 → <名称>.png（同名覆盖，batch 每类只认一张完整图模板）
+    局部图 → <名称>_NN.png（自动递增编号，不覆盖）
+    """
+    kind = args.kind
+    if kind not in ('完整图', '局部图'):
+        LOG.log('snap 类型必须是 完整图 或 局部图: %s' % kind)
+        return 1
+    name = args.name.strip()
+    if not name:
+        LOG.log('snap 名称不能为空')
+        return 1
+    out_dir = os.path.join(BASE_DIR, '测试图片', kind)
+    os.makedirs(out_dir, exist_ok=True)
+    if kind == '完整图':
+        path = os.path.join(out_dir, name + '.png')
+    else:
+        seq = 1
+        while os.path.exists(os.path.join(out_dir, '%s_%02d.png' % (name, seq))):
+            seq += 1
+        path = os.path.join(out_dir, '%s_%02d.png' % (name, seq))
+
+    cap = open_camera()
+    if cap is None:
+        return 1
+    for _ in range(5):   # 预热丢帧，等曝光/白平衡稳定
+        cap.read()
+    ok, frame = cap.read()
+    cap.release()
+    if not ok or frame is None:
+        LOG.log('snap 取帧失败')
+        return 1
+    if imwrite_any(path, frame):
+        LOG.log('已保存: %s' % path)
+        return 0
+    LOG.log('snap 保存失败: %s' % path)
+    return 1
+
+
 def cmd_list(args):
     names = MATCHER.names()
     print('已学习类别（%d）:' % len(names))
@@ -412,6 +466,11 @@ def main():
 
     p = sub.add_parser('camera', help='摄像头交互模式')
     p.set_defaults(func=cmd_camera)
+
+    p = sub.add_parser('snap', help='拍一帧保存：snap <完整图|局部图> <名称>')
+    p.add_argument('kind')
+    p.add_argument('name')
+    p.set_defaults(func=cmd_snap)
 
     p = sub.add_parser('list', help='列出已学类别')
     p.set_defaults(func=cmd_list)
