@@ -57,6 +57,25 @@ MIN_TEMPLATE_KEYPOINTS = 20  # 学习时模板最少关键点数，低于此值�
 CAM_W, CAM_H = 1280, 720   # 摄像头采集分辨率
 PREVIEW_MS = 1800          # 摄像头模式识别结果叠加显示时长
 
+# ---- 前置占比检测（2026-12-16 新增，纯程序策略）----
+ENABLE_COVERAGE_GATE = True    # 总开关；实机异常时置 False 一键回退到旧流程
+COVERAGE_MIN_RATIO = 0.25      # 纹理区域联合外接矩形占画面面积下限（阈值须低于"图案占卡面小"卡的
+                               # 正常 bbox 值，如小蓝鸟卡正常约 28~35%，取 0.25 宁漏勿杀）
+COVERAGE_ANALYZE_W = 160       # 占比分析缩放宽度（小图加速，不影响原图匹配）
+COVERAGE_GRAD_THRESH = 30      # Sobel 梯度幅值阈值（判定"纹理像素"）
+COVERAGE_MORPH_K = 5           # 形态学核尺寸（去噪 + 连接碎片）
+
+# ---- 判据增强（2026-12-16 新增，小改算法）----
+ENABLE_JUDGE_ENHANCE = True    # 总开关；实机异常时置 False 一键回退到旧流程
+MIN_INLIER_RATIO = 0.30        # 内点率下限 inliers/good，过滤几何一致性差的匹配
+MIN_INLIER_GAP = 3             # 第一名与第二名内点分差下限（类别数 < 2 时跳过）
+MIN_INLIERS_FOR_H_CHECK = 15   # 内点数达到此值才启用单应几何校验；弱内点的 H 易退化
+                               # （回放实测 s47：10 内点正确帧拟合出尺度 31.9 的退化 H 被误杀）
+H_SCALE_MIN = 0.05             # 单应矩阵尺度合理下限（局部图卡是放大裁切，查询图尺度
+                               # 合法值可低至 0.1~0.2；四轮回放 u80 尺度 0.179 被误杀后下调）
+H_SCALE_MAX = 5.00             # 单应矩阵尺度合理上限
+H_PERSPECTIVE_MAX = 0.005      # 单应矩阵透视项绝对值上限（平面卡应接近 0）
+
 
 # ---------------- 日志 ----------------
 class Logger(object):
@@ -129,6 +148,87 @@ def gray_of(image):
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
+def estimate_card_coverage(image):
+    """
+    前置占比检测（纯程序策略，不调用 SIFT）：粗略估算"显著纹理区域"在画面中的占比。
+
+    做法：缩到小图 → 灰度 → Sobel 梯度幅值 → 二值化 → 形态学闭运算连接 →
+          取显著轮廓（面积 >= 最大轮廓 10%）的联合外接矩形面积 / 小图面积。
+
+    指标口径：纹理区域联合外接矩形 / 画面（SIFT 可匹配的只有纹理区域，故以此为准，
+    而非卡面/画面）；图案本身占卡面小的卡（如小蓝鸟卡鸟体周围大片白底）bbox 会明显
+    小于卡面占比，因此阈值取 0.25 宁漏勿杀。返回 (ratio, bbox, used)。
+    used=False 表示画面几乎无纹理（如纯色背景），此时不据此拦截。
+    """
+    if image is None:
+        return 0.0, None, False
+    h, w = image.shape[:2]
+    if h < 2 or w < 2:
+        return 0.0, None, False
+    scale = float(COVERAGE_ANALYZE_W) / float(w)
+    aw, ah = COVERAGE_ANALYZE_W, max(2, int(h * scale))
+    small = cv2.resize(image, (aw, ah), interpolation=cv2.INTER_AREA)
+    gray = gray_of(small)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    mask = (mag >= COVERAGE_GRAD_THRESH).astype(np.uint8) * 255
+    if int(mask.sum()) < 255:      # 纹理像素太少，判为"无有效图案"，不拦截
+        return 0.0, None, False
+    ksize = max(1, COVERAGE_MORPH_K)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (ksize, ksize))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return 0.0, None, False
+    # 联合外接矩形：面积 >= 最大轮廓 10% 的轮廓全部计入，
+    # 避免图案分裂成多块（如鸟体+栖枝）时只取单块而低估占比
+    areas = [cv2.contourArea(c) for c in contours]
+    max_area = max(areas)
+    x0 = y0 = 10 ** 9
+    x1 = y1 = -1
+    for c, a in zip(contours, areas):
+        if a < max_area * 0.10:
+            continue
+        x, y, bw, bh = cv2.boundingRect(c)
+        x0 = min(x0, x)
+        y0 = min(y0, y)
+        x1 = max(x1, x + bw)
+        y1 = max(y1, y + bh)
+    bw, bh = x1 - x0, y1 - y0
+    if bw <= 0 or bh <= 0:
+        return 0.0, None, False
+    ratio = (float(bw * bh) / float(aw * ah))
+    ratio = min(1.0, max(0.0, ratio))
+    # bbox 映射回原图坐标，便于日志/调试
+    bbox = (int(x0 / scale), int(y0 / scale), int(bw / scale), int(bh / scale))
+    return ratio, bbox, True
+
+
+def homography_is_sane(H):
+    """
+    单应矩阵合理性校验：挡住"几何上不成立"的匹配（如背景杂物凑出的内点）。
+    返回 (是否合理, 说明字符串)。尺度取 H 第一列的模；透视项应接近 0。
+    """
+    if H is None:
+        return False, 'H=None'
+    try:
+        if H.shape != (3, 3) or not np.all(np.isfinite(H)):
+            return False, 'H 含非有限值或形状异常'
+        h22 = float(H[2, 2])
+        if abs(h22) < 1e-9:
+            return False, 'H[2,2] 近似 0'
+        s = float(np.hypot(H[0, 0] / h22, H[1, 0] / h22))
+        if not (H_SCALE_MIN <= s <= H_SCALE_MAX):
+            return False, '尺度 %.3f 超出 [%.2f, %.2f]' % (s, H_SCALE_MIN, H_SCALE_MAX)
+        p1, p2 = abs(H[2, 0] / h22), abs(H[2, 1] / h22)
+        if p1 > H_PERSPECTIVE_MAX or p2 > H_PERSPECTIVE_MAX:
+            return False, '透视项 %.5f/%.5f 超过 %.5f' % (p1, p2, H_PERSPECTIVE_MAX)
+        return True, '尺度 %.3f' % s
+    except Exception as e:
+        return False, 'H 校验异常: %s' % e
+
+
 def expected_name_from(filename):
     """局部图文件名约定：以 '_' 分割取第一段作为期望类别名。"""
     stem = os.path.splitext(os.path.basename(filename))[0]
@@ -151,6 +251,7 @@ class LocalImageMatcher(object):
         self.sift = create_sift()
         self.bf = cv2.BFMatcher(cv2.NORM_L2)
         self.templates = {}   # name -> (keypoints, descriptors)
+        self.last_diagnostics = {}   # 最近一次 match 的判据明细，供外部/日志查看
         self.load()
 
     def load(self):
@@ -212,13 +313,40 @@ class LocalImageMatcher(object):
         识别一张局部图。
         返回 (best_name 或 None, results 列表)。
         results 每项: {name, good, inliers, H}，按 inliers 降序。
-        （2026-12-16 二轮盲测曾试多尺度 2.0x 放大，误匹配增多，已否决回退）
+
+        2026-12-16 完善（均带总开关，可一键回退）：
+          1) 前置占比检测：图案占画面明显不足时直接判未匹配，不进 SIFT；
+          2) 判据增强：单应矩阵合理性 + 内点率 + 与次名分差。
+        判据明细写入 self.last_diagnostics，便于批量评估逐项观察。
+        （二轮盲测曾试多尺度 2.0x 放大，误匹配增多，已否决回退）
         """
+        diag = {'coverage_ratio': None, 'coverage_used': False,
+                'coverage_bbox': None, 'h_ok': None, 'h_msg': None,
+                'inlier_ratio': None, 'gap': None, 'reject_reason': None,
+                'coverage_gate_on': ENABLE_COVERAGE_GATE,
+                'judge_enhance_on': ENABLE_JUDGE_ENHANCE}
+        self.last_diagnostics = diag
+
         gray = gray_of(image)
         if gray is None:
+            diag['reject_reason'] = '图像为空'
             return None, []
+
+        # ---- 前置占比检测（纯程序，先于 SIFT，省算力）----
+        if ENABLE_COVERAGE_GATE:
+            ratio, bbox, used = estimate_card_coverage(image)
+            diag['coverage_ratio'], diag['coverage_bbox'] = ratio, bbox
+            diag['coverage_used'] = used
+            if used and ratio < COVERAGE_MIN_RATIO:
+                diag['reject_reason'] = '占比不足 %.3f < %.3f' % (
+                    ratio, COVERAGE_MIN_RATIO)
+                LOG.log('未匹配(占比检测): %.3f < %.3f，bbox=%s'
+                        % (ratio, COVERAGE_MIN_RATIO, bbox))
+                return None, []
+
         kp, des = self.sift.detectAndCompute(gray, None)
         if des is None or not self.templates:
+            diag['reject_reason'] = '无特征或无模板'
             return None, []
 
         results = []
@@ -237,14 +365,59 @@ class LocalImageMatcher(object):
 
         results.sort(key=lambda x: (x['inliers'], x['good']), reverse=True)
         if not results:
+            diag['reject_reason'] = '无匹配结果'
             return None, []
         best = results[0]
         if best['inliers'] < MIN_INLIERS:
+            diag['reject_reason'] = '内点数 %d < 下限 %d' % (
+                best['inliers'], MIN_INLIERS)
             LOG.log('未匹配: 最高内点数 %d < 下限 %d'
                     % (best['inliers'], MIN_INLIERS))
             return None, results
-        LOG.log('匹配成功: %s（内点 %d，优质匹配 %d）'
-                % (best['name'], best['inliers'], best['good']))
+
+        # ---- 判据增强（在原有内点下限之上追加三道校验）----
+        if ENABLE_JUDGE_ENHANCE:
+            # 几何校验：仅对强内点匹配启用（弱内点的 H 易退化，回放实测 10 内点
+            # 正确帧拟合出尺度 31.9 的退化 H）。弱内点回退到内点数判据。
+            if best['inliers'] >= MIN_INLIERS_FOR_H_CHECK:
+                h_ok, h_msg = homography_is_sane(best['H'])
+                diag['h_ok'], diag['h_msg'] = h_ok, h_msg
+                if not h_ok:
+                    diag['reject_reason'] = '单应矩阵不合理: %s' % h_msg
+                    LOG.log('未匹配(几何校验): %s（%s）' % (h_msg, best['name']))
+                    return None, results
+            else:
+                diag['h_ok'] = None
+                diag['h_msg'] = '内点 %d < %d，跳过几何校验' % (
+                    best['inliers'], MIN_INLIERS_FOR_H_CHECK)
+
+            if best['good'] > 0:
+                ir = float(best['inliers']) / float(best['good'])
+                diag['inlier_ratio'] = ir
+                if ir < MIN_INLIER_RATIO:
+                    diag['reject_reason'] = '内点率 %.3f < %.3f' % (
+                        ir, MIN_INLIER_RATIO)
+                    LOG.log('未匹配(内点率): %.3f < %.3f（%s）'
+                            % (ir, MIN_INLIER_RATIO, best['name']))
+                    return None, results
+
+            if len(results) >= 2:
+                gap = results[0]['inliers'] - results[1]['inliers']
+                diag['gap'] = gap
+                if gap < MIN_INLIER_GAP:
+                    diag['reject_reason'] = '分差 %d < %d' % (
+                        gap, MIN_INLIER_GAP)
+                    LOG.log('未匹配(分差): %d < %d（%s）'
+                            % (gap, MIN_INLIER_GAP, best['name']))
+                    return None, results
+
+        LOG.log('匹配成功: %s（内点 %d，优质匹配 %d，占比 %s，内点率 %s，分差 %s）'
+                % (best['name'], best['inliers'], best['good'],
+                   ('%.3f' % diag['coverage_ratio']
+                    if diag['coverage_ratio'] is not None else 'NA'),
+                   ('%.3f' % diag['inlier_ratio']
+                    if diag['inlier_ratio'] is not None else 'NA'),
+                   diag['gap'] if diag['gap'] is not None else 'NA'))
         return best['name'], results
 
 
@@ -272,6 +445,19 @@ def cmd_match(args):
     if len(results) >= 2:
         print('第一名与第二名内点分差: %d'
               % (results[0]['inliers'] - results[1]['inliers']))
+    d = MATCHER.last_diagnostics
+    if d:
+        h_txt = ('OK' if d['h_ok'] else d['h_msg']) if d['h_ok'] is not None \
+            else (d['h_msg'] or '跳过')
+        print('判据明细: 占比=%s(%s) 单应=%s 内点率=%s 分差=%s 拒绝=%s'
+              % (('%.3f' % d['coverage_ratio']
+                  if d['coverage_ratio'] is not None else 'NA'),
+                 '启用' if d['coverage_used'] else '无纹理',
+                 h_txt,
+                 ('%.3f' % d['inlier_ratio']
+                  if d['inlier_ratio'] is not None else 'NA'),
+                 d['gap'] if d['gap'] is not None else 'NA',
+                 d['reject_reason'] or '无'))
     return 0
 
 
@@ -312,10 +498,20 @@ def cmd_batch(args):
             unmatched += 1
         gap = (results[0]['inliers'] - results[1]['inliers']) if len(results) >= 2 else 0
         gap_sum += gap
-        LOG.log('评估 %-24s 期望=%s 预测=%s %s 内点=%d 分差=%d'
+        d = MATCHER.last_diagnostics
+        h_txt = ('OK' if d.get('h_ok') else d.get('h_msg')) \
+            if d.get('h_ok') is not None else (d.get('h_msg') or '跳过')
+        LOG.log('评估 %-24s 期望=%s 预测=%s %s 内点=%d 分差=%d '
+                '占比=%s 内点率=%s 几何=%s 拒绝=%s'
                 % (os.path.basename(path), expect, name if name else '未匹配',
                    'OK' if hit else 'ERR',
-                   results[0]['inliers'] if results else 0, gap))
+                   results[0]['inliers'] if results else 0, gap,
+                   ('%.3f' % d['coverage_ratio']
+                    if d.get('coverage_ratio') is not None else 'NA'),
+                   ('%.3f' % d['inlier_ratio']
+                    if d.get('inlier_ratio') is not None else 'NA'),
+                   h_txt,
+                   d.get('reject_reason') or '无'))
 
     rate = (100.0 * correct / total) if total else 0.0
     avg_gap = (gap_sum / total) if total else 0.0
