@@ -146,10 +146,13 @@ class SemanticJudge(object):
     def _relogin(self):
         """重新获取 token（401 过期 / 首次登录共用）。成功 True。"""
         try:
-            r = self._api.get_token(self.username, self.password)  # 返回 tuple，真值判断即可
-            self._token_ok = bool(r)
+            r = self._api.get_token(self.username, self.password)
+            # 实测返回结构：成功 ('<token>', '<用户名>')；失败 (None, None)——
+            # 元组恒为真，必须取首元素（token 本体）判空，不能用 bool(r)
+            token = r[0] if isinstance(r, (tuple, list)) and len(r) > 0 else r
+            self._token_ok = bool(token)
             if not self._token_ok:
-                self.last_error = 'get_token 认证失败'
+                self.last_error = 'get_token 认证失败（返回 %r）' % (r,)
         except Exception as e:
             self._token_ok = False
             self.last_error = 'get_token 异常: %s' % e
